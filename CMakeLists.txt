@@ -6,9 +6,34 @@ include(FetchContent)
 find_package(ament_cmake REQUIRED)
 
 set(PYTORCH_VERSION "2.7.0" CACHE STRING "Version of LibTorch to download") # User-defined Torch version (default: 2.7.0)
-set(LIBTORCH_DIR ${CMAKE_CURRENT_SOURCE_DIR}/external/libtorch)             # Use a persistent path in the source tree
 
-# Skip download if already exists
+# Default LibTorch location (downloaded vendored copy)
+set(LIBTORCH_DIR ${CMAKE_CURRENT_SOURCE_DIR}/external/libtorch CACHE PATH "Path to LibTorch root")
+
+# On Jetson (aarch64), prefer the LibTorch that ships with the NVIDIA PyTorch wheel
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  option(PYTORCH_USE_SYSTEM_TORCH "Use LibTorch from the installed Python torch package (Jetson)" ON)
+
+  if(PYTORCH_USE_SYSTEM_TORCH)
+    # Try to locate the Python torch install directory
+    execute_process(
+      COMMAND python3 -c "import torch, os; print(os.path.dirname(torch.__file__))"
+      OUTPUT_VARIABLE TORCH_PYTHON_DIR
+      RESULT_VARIABLE TORCH_PYTHON_RESULT
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+
+    if(TORCH_PYTHON_RESULT EQUAL 0 AND EXISTS "${TORCH_PYTHON_DIR}/lib/libtorch.so")
+      set(LIBTORCH_DIR "${TORCH_PYTHON_DIR}" CACHE PATH "Path to LibTorch root (from Python torch)" FORCE)
+      message(STATUS "📦 Using LibTorch from Python torch at ${LIBTORCH_DIR}")
+    else()
+      message(WARNING "⚠️  Failed to locate LibTorch in Python torch (python3 import torch). Falling back to downloaded LibTorch.")
+      set(LIBTORCH_DIR ${CMAKE_CURRENT_SOURCE_DIR}/external/libtorch CACHE PATH "Path to LibTorch root" FORCE)
+    endif()
+  endif()
+endif()
+
+# Skip download if already exists (either vendored or from system torch)
 if(EXISTS "${LIBTORCH_DIR}/lib/libtorch.so")
   message(STATUS "📦 Found existing LibTorch at ${LIBTORCH_DIR}, skipping download.")
 else()
