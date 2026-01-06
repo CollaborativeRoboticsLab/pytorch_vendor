@@ -95,29 +95,38 @@ Add a dependency on `pytorch_vendor`:
 
 ### 2. CMakeLists.txt
 
-Typical consumption pattern in a downstream package:
+Typical consumption pattern in a downstream package (executable target):
 
 ```cmake
 cmake_minimum_required(VERSION 3.8)
 project(my_pytorch_node)
 
+set(Torch_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../pytorch_vendor/external/libtorch/share/cmake/Torch")
+
 find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
 find_package(pytorch_vendor REQUIRED)
+find_package(Torch REQUIRED)
 
 add_executable(my_pytorch_node
 	src/my_pytorch_node.cpp
 )
 
-# Option A: use ament_target_dependencies (recommended in ROS 2)
+# Recommended: use ament_target_dependencies so LibTorch is wired
+# in transitively via the pytorch_vendor interface target.
 ament_target_dependencies(my_pytorch_node
-	pytorch_vendor
 	rclcpp
+	pytorch_vendor
 )
 
-# Option B: link directly against the interface target
-# target_link_libraries(my_pytorch_node
-#   pytorch_vendor
-# )
+# Link Torch explicitly
+target_link_libraries(${PROJECT_NAME}
+  ${TORCH_LIBRARIES}
+)
+
+target_include_directories(${PROJECT_NAME}
+  PUBLIC ${TORCH_INCLUDE_DIRS}
+)
 
 install(TARGETS my_pytorch_node
 	DESTINATION lib/${PROJECT_NAME}
@@ -126,10 +135,55 @@ install(TARGETS my_pytorch_node
 ament_package()
 ```
 
+For a shared library / plugin target the pattern is the same:
+
+```cmake
+cmake_minimum_required(VERSION 3.8)
+project(my_pytorch_library)
+
+set(Torch_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../pytorch_vendor/external/libtorch/share/cmake/Torch")
+
+find_package(ament_cmake REQUIRED)
+find_package(pluginlib REQUIRED)
+find_package(pytorch_vendor REQUIRED)
+find_package(Torch REQUIRED)
+
+add_library(${PROJECT_NAME} SHARED
+	src/my_pytorch_library.cpp
+)
+
+ament_target_dependencies(${PROJECT_NAME}
+	pluginlib
+	pytorch_vendor
+)
+
+# Link Torch explicitly
+target_link_libraries(${PROJECT_NAME}
+  ${TORCH_LIBRARIES}
+)
+
+target_include_directories(${PROJECT_NAME}
+  PUBLIC ${TORCH_INCLUDE_DIRS}
+)
+
+install(TARGETS ${PROJECT_NAME}
+	ARCHIVE DESTINATION lib
+	LIBRARY DESTINATION lib
+	RUNTIME DESTINATION bin
+)
+
+ament_package()
+```
+
 Key points:
 
-- `find_package(pytorch_vendor REQUIRED)` loads the exported CMake target file.
-- `ament_target_dependencies(... pytorch_vendor ...)` or `target_link_libraries(... pytorch_vendor)`:
+- Consumer packages should **only** call `find_package(pytorch_vendor REQUIRED)`.
+- You normally **do not need**:
+	- `find_package(Torch)`
+	- manual `set(Torch_DIR ...)` calls
+	- manual use of `TORCH_LIBRARIES` or `TORCH_INCLUDE_DIRS` variables.
+- Using `ament_target_dependencies(... pytorch_vendor ...)` or
+	`target_link_libraries(... pytorch_vendor)`:
 	- Adds the LibTorch include directory.
 	- Adds the LibTorch library directory.
 	- Links `torch` and `c10` transitively.
@@ -140,7 +194,18 @@ In your C++ code you can then use LibTorch headers normally, for example:
 #include <torch/torch.h>
 ```
 
-No additional `find_package(Torch)` call is needed in consumer packages.
+If you **really** need to use `find_package(Torch)` manually (advanced / non-ROS use
+cases), make sure `Torch_DIR` points at the `TorchConfig.cmake` that lives under the
+LibTorch tree used by pytorch_vendor, for example:
+
+```cmake
+set(Torch_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../pytorch_vendor/external/libtorch/share/cmake/Torch")
+find_package(Torch REQUIRED)
+```
+
+However, inside a normal ROS 2 workspace this is discouraged – prefer depending
+on `pytorch_vendor` only, as shown above, to avoid mismatches between different
+LibTorch installations.
 
 ---
 
